@@ -820,6 +820,7 @@ public partial class MainViewModel :
     private bool _subtitleGridSelectionChangedSkip;
     private long _lastKeyPressedMs;
     private bool _loading;
+    private int _recentPairOpensInProgress;
     private bool _opening;
     // Transient dedupe for repeated open requests of the same file. macOS delivers a second
     // file-activation event when the user opens an already-opening file from Finder again;
@@ -5121,7 +5122,7 @@ public partial class MainViewModel :
                 ? null
                 : Encodings.FirstOrDefault(p => p.DisplayName == recentFile.Encoding);
 
-            await SubtitleOpen(recentFile.SubtitleFileName, recentFile.VideoFileName, recentFile.SelectedLine, rememberedEncoding, desiredAudioTrackId: recentFile.AudioTrack, videoOffsetToRestoreMs: recentFile.VideoOffsetInMs);
+            await OpenRecentSubtitle(recentFile, rememberedEncoding);
 
             await RestoreRememberedOriginal(recentFile.SelectedLine, recentFile);
 
@@ -5134,6 +5135,30 @@ public partial class MainViewModel :
 
             _shortcutManager.ClearKeys();
         });
+    }
+
+    private async Task OpenRecentSubtitle(RecentFile recentFile, TextEncoding? rememberedEncoding = null, bool skipLoadVideo = false)
+    {
+        // While loading the main subtitle of a pair, both the subtitle and video open paths
+        // can write to history before the original has been restored.
+        var restoringPair = !string.IsNullOrEmpty(recentFile.SubtitleFileNameOriginal);
+        if (restoringPair)
+        {
+            _recentPairOpensInProgress++;
+        }
+
+        try
+        {
+            await SubtitleOpen(recentFile.SubtitleFileName, recentFile.VideoFileName, recentFile.SelectedLine,
+                rememberedEncoding, skipLoadVideo, recentFile.AudioTrack, recentFile.VideoOffsetInMs);
+        }
+        finally
+        {
+            if (restoringPair)
+            {
+                _recentPairOpensInProgress--;
+            }
+        }
     }
 
     private void SetRecentFileProperties(RecentFile recentFile)
@@ -5177,17 +5202,13 @@ public partial class MainViewModel :
 
         UpdateVideoOffsetStatus();
 
-        // Re-persist the entry now that the offset is back. The open that just ran zeroed it
-        // (ResetSubtitle) and then wrote the recent file twice while it was still zero - once
-        // when the video opened (VideoOpenFile) and once at the end of SubtitleOpen - so the
-        // remembered offset was already overwritten with 0 on disk by the time we get here.
-        // Without this the offset survives only in memory, and is lost for good unless a later
-        // save or a clean OnClosing happens to rewrite the same entry (#14930 follow-up).
+        // Save the final entry now that the offset is restored. Earlier writes from opening the
+        // subtitle or its original can still have the zero offset from ResetSubtitle (#14930).
         //
         // The line is passed explicitly for the same reason SubtitleOpen passes it: the selection
         // is applied through a dispatcher post that may not have run, so reading
         // SelectedSubtitleIndex here could persist 0 and erase the remembered line.
-        AddToRecentFiles(false, recentFile.SelectedLine);
+        AddToRecentFiles(true, recentFile.SelectedLine);
 
         var vp = GetVideoPlayerControl();
 
@@ -5209,6 +5230,38 @@ public partial class MainViewModel :
     private void CommandFileClearRecentFiles(RecentFile recentFile)
     {
         Se.Settings.File.RecentFiles.Clear();
+        InitMenu.UpdateRecentFiles(this);
+        if (OperatingSystem.IsMacOS())
+        {
+            Layout.InitNativeMacMenu.UpdateRecentFiles(this);
+        }
+        _shortcutManager.ClearKeys();
+    }
+
+    private bool CanDeleteRecentFile(RecentFile? recentFile)
+    {
+        if (recentFile == null)
+        {
+            return false;
+        }
+
+        var sameOriginal = IsSameFile(recentFile.SubtitleFileNameOriginal, _subtitleFileNameOriginal) ||
+            (string.IsNullOrEmpty(recentFile.SubtitleFileNameOriginal) && string.IsNullOrEmpty(_subtitleFileNameOriginal));
+        return !sameOriginal || !IsSameFile(recentFile.SubtitleFileName, _subtitleFileName);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDeleteRecentFile))]
+    private void CommandFileDeleteRecentFile(RecentFile recentFile)
+    {
+        if (!CanDeleteRecentFile(recentFile))
+        {
+            return;
+        }
+
+        // A history write can replace the object without rebuilding the menu.
+        Se.Settings.File.RecentFiles.RemoveAll(file => file.SubtitleFileName == recentFile.SubtitleFileName &&
+            file.SubtitleFileNameOriginal == recentFile.SubtitleFileNameOriginal);
+        Se.SaveSettings();
         InitMenu.UpdateRecentFiles(this);
         if (OperatingSystem.IsMacOS())
         {
@@ -10939,6 +10992,25 @@ public partial class MainViewModel :
     private void CommandVideoClearRecentFiles()
     {
         Se.Settings.Video.RecentFiles.Clear();
+        Se.SaveSettings();
+        UpdateRecentVideoMenus();
+        _shortcutManager.ClearKeys();
+    }
+
+    private bool CanDeleteRecentVideoFile(string? videoFileName)
+    {
+        return !string.IsNullOrWhiteSpace(videoFileName) && !IsSameFile(videoFileName, _videoFileName);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDeleteRecentVideoFile))]
+    private void CommandVideoDeleteRecentFile(string videoFileName)
+    {
+        if (!CanDeleteRecentVideoFile(videoFileName))
+        {
+            return;
+        }
+
+        Se.Settings.Video.RecentFiles.RemoveAll(file => string.Equals(file, videoFileName, StringComparison.OrdinalIgnoreCase));
         Se.SaveSettings();
         UpdateRecentVideoMenus();
         _shortcutManager.ClearKeys();
@@ -31480,7 +31552,7 @@ public partial class MainViewModel :
 
     private void AddToRecentFiles(bool updateMenu, int? selectedLine = null)
     {
-        if (_loading || !Se.Settings.File.ShowRecentFiles)
+        if (_loading || _recentPairOpensInProgress > 0 || !Se.Settings.File.ShowRecentFiles)
         {
             return;
         }
@@ -31897,7 +31969,7 @@ public partial class MainViewModel :
                             InitLayout.RestoreLayoutPositions(Se.Settings.Appearance.CurrentLayoutPositions, ContentGrid.Children.FirstOrDefault() as Grid);
                         }
 
-                        await SubtitleOpen(first.SubtitleFileName, first.VideoFileName, first.SelectedLine, null, skipLoadVideo, first.AudioTrack, first.VideoOffsetInMs);
+                        await OpenRecentSubtitle(first, skipLoadVideo: skipLoadVideo);
 
                         // Restore the original/translator-mode file too - otherwise only the
                         // translation comes back on start-up, unlike the Reopen menu (issue #12705).

@@ -1171,7 +1171,8 @@ public static class InitMenu
         IReadOnlyList<T> items,
         Func<T, (string Header, string ToolTip, ICommand Command, object? Parameter)> itemFactory,
         string clearHeader,
-        ICommand clearCommand)
+        ICommand clearCommand,
+        ICommand deleteCommand)
     {
         if (menu == null)
         {
@@ -1196,6 +1197,16 @@ public static class InitMenu
                     CommandParameter = parameter,
                     [ToolTip.TipProperty] = tooltip,
                 };
+                var deleteItem = new MenuItem
+                {
+                    Header = Se.Language.General.Delete,
+                    Command = deleteCommand,
+                    CommandParameter = item,
+                };
+                var contextMenu = new ContextMenu();
+                contextMenu.Items.Add(deleteItem);
+                contextMenu.Opening += (_, e) => e.Cancel = !deleteCommand.CanExecute(item);
+                menuItem.ContextMenu = contextMenu;
                 menu.Items.Add(menuItem);
             }
 
@@ -1249,7 +1260,8 @@ public static class InitMenu
                 return (header, header, vm.CommandFileReopenCommand, file);
             },
             Se.Language.Main.Menu.ClearRecentFiles,
-            vm.CommandFileClearRecentFilesCommand);
+            vm.CommandFileClearRecentFilesCommand,
+            vm.CommandFileDeleteRecentFileCommand);
     }
 
     public static void UpdateRecentVideos(MainViewModel vm)
@@ -1264,7 +1276,8 @@ public static class InitMenu
             files,
             file => (file, file, vm.CommandVideoReopenCommand, file),
             Se.Language.Video.ClearRecentVideos,
-            vm.CommandVideoClearRecentFilesCommand);
+            vm.CommandVideoClearRecentFilesCommand,
+            vm.CommandVideoDeleteRecentFileCommand);
     }
 
     /// <summary>
