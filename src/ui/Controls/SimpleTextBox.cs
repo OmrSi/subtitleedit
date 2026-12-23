@@ -66,6 +66,25 @@ namespace Nikse.SubtitleEdit.Controls
                 UiUtil.ApplyControlBackspace(this);
                 e.SuppressKeyPress = true;
             }
+            else if (e.KeyData == Keys.Up && SelectionLength == 0)
+            {
+                var currentLine = GetLineFromCharIndex(SelectionStart);
+                if (currentLine == 0)
+                {
+                    SelectionStart = 0;
+                    e.SuppressKeyPress = true;
+                }
+            }
+            else if (e.KeyData == Keys.Down && SelectionLength == 0)
+            {
+                var currentLine = GetLineFromCharIndex(SelectionStart);
+                var lastLine = GetLineFromCharIndex(TextLength);
+                if (currentLine == lastLine)
+                {
+                    SelectionStart = TextLength;
+                    e.SuppressKeyPress = true;
+                }
+            }
             //else if (e.Modifiers == Keys.Shift && e.KeyCode == Keys.Up)
             //{
             //    var line = GetLineFromCharIndex(SelectionStart);
