@@ -429,8 +429,8 @@ namespace Nikse.SubtitleEdit.Controls
 
         private void SubtitleListView_DrawSubItem(object sender, DrawListViewSubItemEventArgs e)
         {
-            var rtl = Configuration.Settings?.General.RightToLeftMode == true;
-            if (rtl)
+            var rtl = RightToLeftLayout && RightToLeft == RightToLeft.Yes;
+            if (rtl && (!e.Item.Selected || (Focused && e.ColumnIndex > 0)))
             {
                 e.DrawDefault = true;
                 return;
@@ -442,6 +442,19 @@ namespace Nikse.SubtitleEdit.Controls
             if (e.Item.Selected && !(Focused && e.ColumnIndex > 0) || Focused && hasCustomColor)
             {
                 var rect = e.Bounds;
+                // Focused rows mix native selection painting with custom cell backgrounds.
+                // Keep the fill above the native divider, including at higher display scales.
+                var fillBounds = rect;
+                if (Focused && GridLines)
+                {
+                    fillBounds.Height -= Math.Max(1, (int)Math.Round(e.Graphics.DpiY / 96f));
+                }
+
+                if (fillBounds.Width <= 0 || fillBounds.Height <= 0)
+                {
+                    return;
+                }
+
                 if (Configuration.Settings != null)
                 {
                     if (hasCustomColor)
@@ -464,15 +477,27 @@ namespace Nikse.SubtitleEdit.Controls
                     {
                         backgroundColor = Color.FromArgb(204, 232, 255);
                     }
+                }
+                else
+                {
+                    backgroundColor = Color.LightBlue;
+                }
 
-                    using (var sb = new SolidBrush(backgroundColor))
+                if (rtl)
+                {
+                    // Render into the same mirrored cell bounds as TextRenderer, including during horizontal scrolling.
+                    using (var buffer = BufferedGraphicsManager.Current.Allocate(e.Graphics, fillBounds))
                     {
-                        e.Graphics.FillRectangle(sb, rect);
+                        buffer.Graphics.Clear(backgroundColor);
+                        buffer.Render();
                     }
                 }
                 else
                 {
-                    e.Graphics.FillRectangle(Brushes.LightBlue, rect);
+                    using (var brush = new SolidBrush(backgroundColor))
+                    {
+                        e.Graphics.FillRectangle(brush, fillBounds);
+                    }
                 }
 
                 var addX = 0;
@@ -483,40 +508,75 @@ namespace Nikse.SubtitleEdit.Controls
 
                 if (e.ColumnIndex == 0 && e.Item.StateImageIndex >= 0 && StateImageList?.Images.Count > e.Item.StateImageIndex)
                 {
-                    var r = rtl
-                        ? new Rectangle(rect.Width - 21, rect.Y + 3, 16, 16)
-                        : new Rectangle(rect.X + 4, rect.Y + 3, 16, 16);
-
-                    e.Graphics.DrawImage(StateImageList.Images[e.Item.StateImageIndex], r);
+                    const int iconSize = 16;
+                    var x = rtl ? ClientSize.Width - rect.Left - iconSize - 5 : rect.X + 4;
+                    var y = rect.Top + (rect.Height - iconSize) / 2;
+                    using (var icon = StateImageList.Images[e.Item.StateImageIndex])
+                    {
+                        e.Graphics.DrawImage(icon, new Rectangle(x, y, iconSize, iconSize));
+                    }
                 }
 
-                using (var f = new Font(e.Item.SubItems[e.ColumnIndex].Font.FontFamily, e.Item.SubItems[e.ColumnIndex].Font.Size - 0.4f, e.Item.SubItems[e.ColumnIndex].Font.Style))
+                var cell = e.Item.SubItems[e.ColumnIndex];
+                var flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+                if (Columns[e.ColumnIndex].TextAlign == HorizontalAlignment.Right)
+                {
+                    flags |= TextFormatFlags.Right;
+                }
+
+                using (var f = new Font(cell.Font.FontFamily, cell.Font.Size - 0.4f, cell.Font.Style))
                 {
                     e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
                     e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-                    var flags = TextFormatFlags.EndEllipsis | TextFormatFlags.Left | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix;
-                    if (Columns[e.ColumnIndex].TextAlign == HorizontalAlignment.Right)
+                    // In RTL the leading inset is on the right. Leave one pixel for the opposite grid line.
+                    var inset = rtl ? 6 : 2;
+                    var textBounds = new Rectangle(rect.Left + inset + addX, rect.Top + 2, rect.Width - 7 - addX, rect.Height - 2);
+                    flags |= rtl ? TextFormatFlags.NoPadding | TextFormatFlags.SingleLine : TextFormatFlags.TextBoxControl;
+                    if (textBounds.Width > 0)
                     {
-                        flags |= TextFormatFlags.Right;
-                    }
-                    else
-                    {
-                        flags |= TextFormatFlags.Left;
-                    }
+                        var text = cell.Text;
+                        if (rtl && e.ColumnIndex == ColumnIndexExtra)
+                        {
+                            flags &= ~TextFormatFlags.EndEllipsis;
+                            text = FitStyleText(e.Graphics, text, f, textBounds.Width, flags);
+                        }
 
-                    if (RightToLeftLayout)
-                    {
-                        flags |= TextFormatFlags.RightToLeft;
+                        TextRenderer.DrawText(e.Graphics, text, f, textBounds, foreColor, flags);
                     }
-
-                    var r = new Rectangle(rect.Left + 2 + addX, rect.Top + 2, rect.Width - 7 - addX, rect.Height - 2);
-                    TextRenderer.DrawText(e.Graphics, e.Item.SubItems[e.ColumnIndex].Text, f, r, foreColor, flags);
                 }
             }
             else
             {
                 e.DrawDefault = true;
             }
+        }
+
+        private static string FitStyleText(Graphics graphics, string text, Font font, int width, TextFormatFlags flags)
+        {
+            if (TextRenderer.MeasureText(graphics, text, font, Size.Empty, flags).Width <= width)
+            {
+                return text;
+            }
+
+            // The mirrored ListView displays the logical suffix on the left.
+            var starts = StringInfo.ParseCombiningCharacters(text);
+            var low = 0;
+            var high = starts.Length - 1;
+            while (low < high)
+            {
+                var middle = (low + high + 1) / 2;
+                var candidate = text.Substring(0, starts[middle]).TrimEnd() + "...";
+                if (TextRenderer.MeasureText(graphics, candidate, font, Size.Empty, flags).Width <= width)
+                {
+                    low = middle;
+                }
+                else
+                {
+                    high = middle - 1;
+                }
+            }
+
+            return text.Substring(0, starts[low]).TrimEnd() + "...";
         }
 
         internal static StringFormat CreateStringFormat(Control control)
@@ -562,10 +622,7 @@ namespace Nikse.SubtitleEdit.Controls
                     e.DrawFocusRectangle();
                 }
             }
-            else if (Focused)
-            {
-            }
-            else
+            else if (!Focused)
             {
                 e.DrawDefault = true;
             }

@@ -46,6 +46,10 @@ namespace Nikse.SubtitleEdit.Logic
             if (Configuration.IsRunningOnWindows && control != null)
             {
                 NativeMethods.SetWindowTheme(control.Handle, "DarkMode_Explorer", null);
+                if (control is SubtitleListView listView)
+                {
+                    SetHeaderTheme(listView, "DarkMode_ItemsView");
+                }
             }
         }
 
@@ -54,6 +58,21 @@ namespace Nikse.SubtitleEdit.Logic
             if (Configuration.IsRunningOnWindows && control != null)
             {
                 NativeMethods.SetWindowTheme(control.Handle, "Explorer", null);
+                if (control is SubtitleListView listView)
+                {
+                    SetHeaderTheme(listView, null);
+                }
+            }
+        }
+
+        private static void SetHeaderTheme(ListView listView, string theme)
+        {
+            // Windows paints the exposed header area between column drag updates.
+            const int LVM_GETHEADER = 0x1000 + 31;
+            var header = NativeMethods.SendMessage(listView.Handle, LVM_GETHEADER, IntPtr.Zero, IntPtr.Zero);
+            if (header != IntPtr.Zero)
+            {
+                NativeMethods.SetWindowTheme(header, theme, null);
             }
         }
 
@@ -791,26 +810,49 @@ namespace Nikse.SubtitleEdit.Logic
         private static void ListView_DrawColumnHeader(object sender, DrawListViewColumnHeaderEventArgs e)
         {
             e.DrawDefault = false;
-
-            if (sender is ListView lv && lv.RightToLeftLayout)
+            if (e.Bounds.Width <= 0 || e.Bounds.Height <= 0)
             {
+                return;
+            }
+
+            var listView = (ListView)sender;
+            var rightToLeftLayout = listView.RightToLeftLayout && listView.RightToLeft == RightToLeft.Yes;
+            var headerColor = Color.FromArgb(Math.Max(BackColor.R - 9, 0), Math.Max(BackColor.G - 9, 0), Math.Max(BackColor.B - 9, 0));
+            var showGridLines = Configuration.Settings.General.DarkThemeShowListViewGridLines;
+            if (rightToLeftLayout)
+            {
+                using (var buffer = BufferedGraphicsManager.Current.Allocate(e.Graphics, e.Bounds))
+                {
+                    // The first visible RTL column starts at the outer right edge.
+                    var drawSeparator = showGridLines && e.Bounds.Left > 0;
+                    buffer.Graphics.Clear(drawSeparator ? ForeColor : headerColor);
+                    if (drawSeparator && e.Bounds.Width > 1)
+                    {
+                        using (var brush = new SolidBrush(headerColor))
+                        {
+                            buffer.Graphics.FillRectangle(brush, e.Bounds.Left, e.Bounds.Top, e.Bounds.Width - 1, e.Bounds.Height);
+                        }
+                    }
+
+                    buffer.Render();
+                }
+
                 TextRenderer.DrawText(e.Graphics, $" {e.Header.Text}", e.Font, e.Bounds, ForeColor, TextFormatFlags.Left);
                 return;
             }
 
-            using (var slightlyDarkerBrush = new SolidBrush(Color.FromArgb(Math.Max(BackColor.R - 9, 0), Math.Max(BackColor.G - 9, 0), Math.Max(BackColor.B - 9, 0))))
+            using (var brush = new SolidBrush(headerColor))
             {
-                e.Graphics.FillRectangle(slightlyDarkerBrush, e.Bounds);
+                e.Graphics.FillRectangle(brush, e.Bounds);
             }
 
             var posY = Math.Abs(e.Bounds.Height - e.Font.Height) / 2;
             TextRenderer.DrawText(e.Graphics, e.Header.Text, e.Font, new Point(e.Bounds.X + 3, posY), ForeColor);
-
-            if (Configuration.Settings.General.DarkThemeShowListViewGridLines && e.ColumnIndex != 0)
+            if (showGridLines && e.Header.DisplayIndex > 0)
             {
-                using (var foreColorPen = new Pen(ForeColor))
+                using (var pen = new Pen(ForeColor))
                 {
-                    e.Graphics.DrawLine(foreColorPen, e.Bounds.X, e.Bounds.Y, e.Bounds.X, e.Bounds.Height);
+                    e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Top, e.Bounds.Left, e.Bounds.Bottom - 1);
                 }
             }
         }
