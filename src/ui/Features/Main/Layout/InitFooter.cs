@@ -122,6 +122,15 @@ public static class InitFooter
         };
         right.Bind(TextBlock.TextProperty, new Binding(nameof(vm.StatusTextRight)));
 
+        var translationProgress = new TextBlock
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 4),
+            DataContext = vm,
+        };
+        translationProgress.Bind(TextBlock.TextProperty, new Binding(nameof(vm.TranslationProgressText)));
+
         var panelRight = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -237,6 +246,7 @@ public static class InitFooter
 
                 MakeTimeCodeModeButton(vm),
 
+                translationProgress,
                 right,
             },
         };

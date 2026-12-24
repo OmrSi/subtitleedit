@@ -411,6 +411,7 @@ public partial class MainViewModel :
     [ObservableProperty] private bool _showUpDownDuration;
     [ObservableProperty] private bool _showUpDownLabels;
     [ObservableProperty] private bool _showTimeCodeModeInStatusBar;
+    [ObservableProperty] private string _translationProgressText;
     [ObservableProperty] private bool _isColumnLayerVisible;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AreTimeCodesEditable))]
@@ -1258,6 +1259,7 @@ public partial class MainViewModel :
 
         StatusTextLeft = string.Empty;
         StatusTextRight = string.Empty;
+        TranslationProgressText = string.Empty;
         ShowColumnStartTime = Se.Settings.General.ShowColumnStartTime;
         ShowColumnEndTime = Se.Settings.General.ShowColumnEndTime;
         ShowColumnDuration = Se.Settings.General.ShowColumnDuration;
@@ -37785,6 +37787,7 @@ public partial class MainViewModel :
 
     private void OnSubtitlesCollectionChangedForMpv(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
+        QueueTranslationProgressRefresh();
         _timingRefresh.Invalidate();
         _mpvPreviewDirty = true;
         _waveformSubtitleBufferDirty = true;
@@ -37816,8 +37819,58 @@ public partial class MainViewModel :
 
     private readonly HashSet<SubtitleLineViewModel> _mpvSubscribedRows = new(ReferenceEqualityComparer.Instance);
 
+    private bool _translationProgressRefreshPending;
+
+    private void QueueTranslationProgressRefresh()
+    {
+        if (_translationProgressRefreshPending)
+        {
+            return;
+        }
+
+        _translationProgressRefreshPending = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _translationProgressRefreshPending = false;
+            UpdateTranslationProgress();
+        }, DispatcherPriority.Background);
+    }
+
+    private void UpdateTranslationProgress()
+    {
+        var lineCount = 0;
+        var numberOfNonBlankLines = 0;
+        foreach (var line in Subtitles)
+        {
+            if (line.IsReferenceOnly)
+            {
+                continue;
+            }
+
+            lineCount++;
+            if (!string.IsNullOrWhiteSpace(line.Text))
+            {
+                numberOfNonBlankLines++;
+            }
+        }
+
+        if (lineCount == 0)
+        {
+            TranslationProgressText = string.Empty;
+            return;
+        }
+
+        var percent = (int)Math.Round(numberOfNonBlankLines * 100.0 / lineCount);
+        TranslationProgressText = $"{percent}% completed";
+    }
+
     private void OnSubtitleItemChangedForMpv(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(SubtitleLineViewModel.Text) or nameof(SubtitleLineViewModel.IsReferenceOnly))
+        {
+            QueueTranslationProgressRefresh();
+        }
+
         if (sender is SubtitleLineViewModel row && e.PropertyName is
             nameof(SubtitleLineViewModel.StartTime) or nameof(SubtitleLineViewModel.EndTime) or nameof(SubtitleLineViewModel.Layer))
         {
@@ -38363,6 +38416,7 @@ public partial class MainViewModel :
         foreach (var item in Subtitles)
             if (_mpvSubscribedRows.Add(item))
                 item.PropertyChanged += OnSubtitleItemChangedForMpv;
+        QueueTranslationProgressRefresh();
         _positionTimer = new UiTickPump(TimeSpan.FromMilliseconds(50));
         _positionTimer.Tick += (s, e) =>
         {
