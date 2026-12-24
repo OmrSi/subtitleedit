@@ -394,14 +394,22 @@ namespace Nikse.SubtitleEdit.Controls
         private void SetLastColumnWidthTimer_Tick(object sender, EventArgs e)
         {
             _setLastColumnWidthTimer.Stop();
-            if (Columns.Count > 0)
+            if (Columns.Count == 0 || ClientSize.Width <= 0)
             {
-                var width = 0;
-                for (var i = 0; i < Columns.Count - 1; i++)
-                {
-                    width += Columns[i].Width;
-                }
-                Columns[Columns.Count - 1].Width = ClientSize.Width - width;
+                return;
+            }
+
+            var availableWidth = ClientSize.Width;
+            for (var i = 0; i < Columns.Count - 1; i++)
+            {
+                availableWidth -= Columns[i].Width;
+            }
+
+            var lastColumn = Columns[Columns.Count - 1];
+            var width = Math.Max(0, availableWidth);
+            if (lastColumn.Width != width)
+            {
+                lastColumn.Width = width;
             }
         }
 
@@ -625,6 +633,16 @@ namespace Nikse.SubtitleEdit.Controls
             else if (!Focused)
             {
                 e.DrawDefault = true;
+            }
+        }
+
+        protected override void OnColumnWidthChanging(ColumnWidthChangingEventArgs e)
+        {
+            base.OnColumnWidthChanging(e);
+            if (!e.Cancel)
+            {
+                // Defer measuring until the header has applied the user's new width.
+                SubtitleListViewLastColumnFill(this, e);
             }
         }
 
